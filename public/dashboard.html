@@ -1453,7 +1453,11 @@ function buildDashboard() {
     });
   }
 
-  function getActionList() {
+  // mode: 'priority' = only 最重要/重要 (default), 'all' = all stopped crawlers
+  let actionViewMode = 'priority';
+
+  function getActionList(mode) {
+    mode = mode || actionViewMode;
     const prioOrder = { '最重要': 0, '重要': 1 };
     const nameCol = headers.find(h => h.toLowerCase().includes('organization') && h.toLowerCase().includes('original')) || '';
     const jpCol = headers.find(h => h === '日本語名称') || '';
@@ -1471,7 +1475,8 @@ function buildDashboard() {
       const stop = parseInt(r[colMap.stopDays]);
       if (isNaN(stop) || stop <= 0) return;
       const prio = colMap.priority ? (r[colMap.priority] || '').trim() : '';
-      if (prio !== '最重要' && prio !== '重要') return;
+      // In priority mode, only show 最重要/重要; in all mode, show everything
+      if (mode === 'priority' && prio !== '最重要' && prio !== '重要') return;
       // apply active filters
       if (colMap.orgType) {
         const ot = (r[colMap.orgType] || '').trim();
@@ -1487,7 +1492,7 @@ function buildDashboard() {
         if (accts.length > 0 && !accts.some(a => activeOctoAccounts.has(a))) return;
         if (accts.length === 0 && !activeOctoAccounts.has('(empty)')) return;
       }
-      if (colMap.priority) {
+      if (mode === 'priority' && colMap.priority) {
         const prKey = prio || '(empty)';
         if (!activePriorityTypes.has(prKey)) return;
       }
@@ -1515,21 +1520,32 @@ function buildDashboard() {
       }
       items.push({ country, stop, prio, displayName, crawlerName, detailUrl, targetUrl, status, octo, crawlerId, lastCrawled, prioRank: prioOrder[prio] ?? 99 });
     });
-    items.sort((a, b) => {
-      if (a.prioRank !== b.prioRank) return a.prioRank - b.prioRank;
-      return b.stop - a.stop;
-    });
+    if (mode === 'priority') {
+      items.sort((a, b) => {
+        if (a.prioRank !== b.prioRank) return a.prioRank - b.prioRank;
+        return b.stop - a.stop;
+      });
+    } else {
+      // all mode: sort purely by stop days descending
+      items.sort((a, b) => b.stop - a.stop);
+    }
     return items;
   }
 
   function renderActionPanel() {
     const panel = document.getElementById('tabAction');
-    if (!colMap.priority || !colMap.stopDays) {
-      panel.innerHTML = '<div class="action-panel"><p style="color:var(--text-muted);padding:16px 0">Priority column not mapped</p></div>';
+    if (!colMap.stopDays) {
+      panel.innerHTML = '<div class="action-panel"><p style="color:var(--text-muted);padding:16px 0">Stop days column not mapped</p></div>';
       return;
     }
 
     const items = getActionList();
+
+    // View mode toggle (Priority / All Stopped)
+    const viewToggleHTML = `<div style="display:flex;gap:0;margin-bottom:12px;border:3px solid var(--black);border-radius:6px;overflow:hidden;width:fit-content">
+      <button class="action-view-btn" data-mode="priority" style="padding:6px 16px;font-weight:700;font-size:13px;border:none;cursor:pointer;font-family:var(--font);transition:all .15s;${actionViewMode==='priority'?'background:var(--black);color:var(--cream)':'background:var(--cream);color:var(--black)'}">⚠ Priority</button>
+      <button class="action-view-btn" data-mode="all" style="padding:6px 16px;font-weight:700;font-size:13px;border:none;border-left:3px solid var(--black);cursor:pointer;font-family:var(--font);transition:all .15s;${actionViewMode==='all'?'background:var(--black);color:var(--cream)':'background:var(--cream);color:var(--black)'}">📋 All Stopped</button>
+    </div>`;
 
     // Build account filter bar
     let filterHTML = '';
@@ -1546,6 +1562,12 @@ function buildDashboard() {
     }
 
     function bindActionFilters() {
+      panel.querySelectorAll('.action-view-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          actionViewMode = btn.dataset.mode;
+          renderActionPanel();
+        });
+      });
       panel.querySelectorAll('.action-octo-all').forEach(btn => {
         btn.addEventListener('click', () => {
           if (activeOctoAccounts.size === octoAccounts.size) activeOctoAccounts = new Set();
@@ -1562,20 +1584,27 @@ function buildDashboard() {
       });
     }
 
+    const title = actionViewMode === 'priority' ? '⚠ Action Required' : '📋 All Stopped Crawlers';
+    const desc = actionViewMode === 'priority'
+      ? 'Sorted by Priority (Critical/Important) × Stop Days — higher = more urgent'
+      : `All stopped crawlers sorted by stop days (${items.length} total)`;
+
     if (items.length === 0) {
-      panel.innerHTML = `<div class="action-panel"><h3>⚠ Action Required</h3>${filterHTML}<p style="color:var(--text-muted);padding:16px 0">No crawlers require attention</p></div>`;
+      panel.innerHTML = `<div class="action-panel"><h3>${title}</h3>${viewToggleHTML}${filterHTML}<p style="color:var(--text-muted);padding:16px 0">No crawlers found</p></div>`;
       bindActionFilters();
       return;
     }
 
+    const showPrioCol = actionViewMode === 'priority';
     let html = `<div class="action-panel">
-      <h3>⚠ Action Required</h3>
+      <h3>${title}</h3>
+      ${viewToggleHTML}
       ${filterHTML}
-      <p class="action-desc">Sorted by Priority (Critical/Important) × Stop Days — higher = more urgent</p>
+      <p class="action-desc">${desc}</p>
       <table class="action-table">
         <thead><tr>
           <th>#</th>
-          <th>Priority</th>
+          ${showPrioCol ? '<th>Priority</th>' : ''}
           <th>Crawler</th>
           <th>Stop Days</th>
           <th>Last Crawled</th>
@@ -1583,9 +1612,12 @@ function buildDashboard() {
         </tr></thead>
         <tbody>`;
     items.forEach((it, i) => {
-      const prioBadge = it.prio === '最重要'
-        ? '<span class="prio-badge critical">Critical</span>'
-        : '<span class="prio-badge important">Important</span>';
+      let prioBadge = '';
+      if (showPrioCol) {
+        prioBadge = it.prio === '最重要'
+          ? '<span class="prio-badge critical">Critical</span>'
+          : '<span class="prio-badge important">Important</span>';
+      }
       const safeName = (it.displayName || '').replace(/"/g, '&quot;');
       const safeId = (it.crawlerId || '').replace(/"/g, '&quot;');
       const safeUrl = (it.detailUrl || '').replace(/"/g, '&quot;');
@@ -1594,7 +1626,7 @@ function buildDashboard() {
       const safePrio = (it.prio || '').replace(/"/g, '&quot;');
       html += `<tr>
         <td class="rank-cell">${i + 1}</td>
-        <td>${prioBadge}</td>
+        ${showPrioCol ? `<td>${prioBadge}</td>` : ''}
         <td style="font-weight:600;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
           <span class="action-crawler-detail" data-name="${safeName}" data-id="${safeId}" data-url="${safeUrl}" data-target="${safeTarget}" data-last="${safeLastCrawled}" data-prio="${safePrio}" data-country="${it.country.replace(/"/g,'&quot;')}" data-stop="${it.stop}" title="Show crawler details" style="cursor:pointer;border-bottom:2px solid var(--blue);padding-bottom:1px;color:var(--blue)">${it.crawlerId || it.displayName || '—'}</span>
         </td>
