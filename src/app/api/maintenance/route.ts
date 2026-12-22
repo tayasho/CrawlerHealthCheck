@@ -14,13 +14,14 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const country = searchParams.get('country');
   const limit = Math.min(parseInt(searchParams.get('limit') || '50'), 200);
+  const offset = Math.max(parseInt(searchParams.get('offset') || '0'), 0);
 
   if (country) {
     const rows = await sql`
       SELECT * FROM maintenance_logs
       WHERE country = ${country}
       ORDER BY created_at DESC
-      LIMIT ${limit}
+      LIMIT ${limit} OFFSET ${offset}
     `;
     return NextResponse.json(rows);
   }
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
   const rows = await sql`
     SELECT * FROM maintenance_logs
     ORDER BY created_at DESC
-    LIMIT ${limit}
+    LIMIT ${limit} OFFSET ${offset}
   `;
   return NextResponse.json(rows);
 }
