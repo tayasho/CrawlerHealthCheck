@@ -16,6 +16,24 @@ export async function GET() {
     ORDER BY created_at DESC
   `;
 
+  // Label mappings: Japanese (DB) → English (CSV)
+  const actionLabels: Record<string, string> = {
+    '再起動': 'Restart',
+    '設定変更': 'Config Change',
+    'URL更新': 'URL Update',
+    'エラー調査': 'Error Investigation',
+    '新規作成': 'New Creation',
+    '自動検知': 'Auto-detected',
+    'その他': 'Other',
+  };
+  const resultLabels: Record<string, string> = {
+    '復旧': 'Resolved',
+    '未解決': 'Unresolved',
+    '経過観察': 'Monitoring',
+    'ローカル実行': 'Local Only',
+    '廃止': 'Retired',
+  };
+
   // Build CSV with UTF-8 BOM for Excel compatibility
   const BOM = '\uFEFF';
   const headers = [
@@ -40,8 +58,8 @@ export async function GET() {
       r.crawler_name,
       r.country,
       r.date ? String(r.date).slice(0, 10) : '',
-      r.action,
-      r.result,
+      actionLabels[r.action] || r.action,
+      resultLabels[r.result] || r.result,
       escapeCell(r.notes),
       r.auto_recovery,
       r.created_at ? String(r.created_at).slice(0, 19) : '',
